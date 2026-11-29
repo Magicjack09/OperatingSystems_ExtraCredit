@@ -60,6 +60,9 @@ void            ireclaim(int);
 void*           kalloc(void);
 void            kfree(void *);
 void            kinit(void);
+// [TOPIC 3: COW] Physical page reference counts.
+void            krefinc(void *);
+int             krefget(void *);
 
 // log.c
 void            initlog(int, struct superblock*);
@@ -98,6 +101,9 @@ void            sleep_prepare(void*);
 void            sleep(void);
 void            userinit(void);
 int             kwait(uint64);
+// [TOPIC 1: waitx] Process accounting.
+int             waitx(uint64, uint64, uint64);
+void            update_time(void);
 void            wakeup(void*);
 void            yield(void);
 int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
@@ -170,7 +176,9 @@ int             copyin(pagetable_t, uint64, char *, uint64, uint64);
 int             copyinstr(pagetable_t, uint64, char *, uint64, uint64);
 int             ismapped(pagetable_t, uint64);
 uint64          vmfault(pagetable_t, uint64, uint64, int);
-
+// [TOPIC 3: COW] Copy-on-write page faults.
+int             iscow(pagetable_t, uint64);
+int             cowfault(pagetable_t, uint64);
 // plic.c
 void            plicinit(void);
 void            plicinithart(void);

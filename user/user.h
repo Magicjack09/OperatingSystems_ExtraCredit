@@ -25,6 +25,8 @@ char *sys_sbrk(int, int);
 int pause(int);
 int uptime(void);
 int sync(void);
+// [TOPIC 1: waitx] Like wait(), plus the child's run and wait time (ticks).
+int waitx(int *status, int *rtime, int *wtime);
 
 // ulib.c
 int stat(const char *, struct stat *);

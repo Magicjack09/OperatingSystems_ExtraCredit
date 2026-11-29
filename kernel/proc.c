@@ -124,6 +124,10 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  // [TOPIC 1: waitx] Every process is created here, so start its clock.
+  p->ctime = ticks;
+  p->rtime = 0;
+  p->etime = 0;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -353,7 +357,8 @@ kexit(int status)
   wakeup(p->parent);
 
   acquire(&p->lock);
-
+ // [TOPIC 1: waitx] Every process exits here; p->lock is held.
+  p->etime = ticks;
   p->xstate = status;
   p->state = ZOMBIE;
 
@@ -440,7 +445,40 @@ scheduler(void)
     // and wfi.
     intr_on();
     intr_off();
+#ifdef SCHED_FCFS
+    // [TOPIC 2: FCFS] First-Come First-Served: run the RUNNABLE (ready)
+    // process with the earliest creation time (ctime from topic 1).
+    // We keep holding the lock of the best candidate so it can't change
+    // state while we scan the rest. Locks are always taken in increasing
+    // array order, so two CPUs can never deadlock on each other.
+    struct proc *first = 0;
+    for (p = proc; p < &proc[NPROC]; p++) {
+      acquire(&p->lock);
+      if (p->state == RUNNABLE && (first == 0 || p->ctime < first->ctime)) {
+        if (first)
+          release(&first->lock);
+        first = p; // keep this lock held
+        continue;
+      }
+      release(&p->lock);
+    }
+    if (first) {
+      // Dispatch it: context switch with swtch() (Ch. 5 slide 11).
+      p = first;
+      p->state = RUNNING;
+      c->proc = p;
+      swtch(&c->context, &p->context);
 
+      // Don't re-enable interrupts on release.
+      mycpu()->intena = 0;
+
+      c->proc = 0;
+      release(&p->lock);
+    } else {
+      // nothing to run; stop running on this core until an interrupt.
+      asm volatile("wfi");
+    }
+#else
     int found = 0;
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
@@ -466,6 +504,7 @@ scheduler(void)
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
     }
+    #endif // [TOPIC 2: FCFS]
   }
 }
 
@@ -699,5 +738,80 @@ procdump(void)
       state = "???";
     printk("%d %s %s", p->pid, state, p->name);
     printk("\n");
+  }
+}
+// [TOPIC 1: waitx] Called on every timer tick from clockintr() (CPU 0 only).
+// Charges one tick to every process that is RUNNING on any CPU.
+// Lock order is tickslock -> p->lock, the same as wakeup(&ticks) uses.
+void
+update_time(void)
+{
+  struct proc *p;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state == RUNNING)
+      p->rtime++;
+    release(&p->lock);
+  }
+}
+
+// [TOPIC 1: waitx] Same as kwait(), but also copies out the child's
+// run time (rtime) and wait time (time alive but not running):
+//   wtime = etime - ctime - rtime   (= turnaround - burst, as in the slides)
+int
+waitx(uint64 addr, uint64 raddr, uint64 waddr)
+{
+  struct proc *pp;
+  int havekids, pid;
+  struct proc *p = myproc();
+
+  acquire(&wait_lock);
+
+  for (;;) {
+    // Scan through table looking for exited children.
+    havekids = 0;
+    for (pp = proc; pp < &proc[NPROC]; pp++) {
+      if (pp->parent == p) {
+        acquire(&pp->lock);
+
+        havekids = 1;
+        if (pp->state == ZOMBIE) {
+          int rtime = pp->rtime;
+          int wtime = pp->etime - pp->ctime - pp->rtime;
+          pid = pp->pid;
+          // copyout() walks the parent's page table and writes into its memory.
+          if ((addr != 0 &&
+               copyout(p->pagetable, p->sz, addr, (char *)&pp->xstate,
+                       sizeof(pp->xstate)) < 0) ||
+              (raddr != 0 && copyout(p->pagetable, p->sz, raddr,
+                                     (char *)&rtime, sizeof(rtime)) < 0) ||
+              (waddr != 0 && copyout(p->pagetable, p->sz, waddr,
+                                     (char *)&wtime, sizeof(wtime)) < 0)) {
+            release(&pp->lock);
+            release(&wait_lock);
+            return -1;
+          }
+          pp->parent = 0;
+          freeproc(pp);
+          release(&pp->lock);
+          release(&wait_lock);
+          return pid;
+        }
+        release(&pp->lock);
+      }
+    }
+
+    // No point waiting if we don't have any children.
+    if (!havekids || killed(p)) {
+      release(&wait_lock);
+      return -1;
+    }
+
+    // Sleep until a child exits; the child's kexit() calls wakeup(parent).
+    sleep_prepare(p);
+    release(&wait_lock);
+    sleep();
+    acquire(&wait_lock);
   }
 }

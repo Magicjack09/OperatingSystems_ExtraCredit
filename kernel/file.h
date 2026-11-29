@@ -26,7 +26,7 @@ struct inode {
   short minor;
   short nlink;
   uint size;
-  uint addrs[NDIRECT + 1];
+  uint addrs[NADDR]; // [TOPIC 4] must match struct dinode in fs.h
 };
 
 // map major device number to device functions.

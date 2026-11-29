@@ -110,3 +110,13 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+// [TOPIC 1: waitx] Kernel entry point for the waitx() system call.
+uint64
+sys_waitx(void)
+{
+  uint64 st, rt, wt;
+  argaddr(0, &st);
+  argaddr(1, &rt);
+  argaddr(2, &wt);
+  return waitx(st, rt, wt);
+}

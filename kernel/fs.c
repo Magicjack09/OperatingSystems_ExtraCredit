@@ -454,6 +454,49 @@ bmap(struct inode *ip, uint bn)
     brelse(bp);
     return addr;
   }
+#ifdef BIGFILE
+  // [TOPIC 4: BIGFILE] Doubly-indirect block. Like a 2-level page table:
+  // addrs[12] -> indirect block a[bn/256] -> data block a[bn%256].
+  bn -= NINDIRECT;
+
+  if (bn < NDINDIRECT) {
+    uint i1 = bn / NINDIRECT; // which indirect block
+    uint i2 = bn % NINDIRECT; // which entry inside it
+
+    // Level 0: the doubly-indirect block itself, allocating if necessary.
+    if ((addr = ip->addrs[NDIRECT + 1]) == 0) {
+      addr = balloc(ip->dev);
+      if (addr == 0)
+        return 0;
+      ip->addrs[NDIRECT + 1] = addr;
+    }
+    // Level 1: the indirect block it points to.
+    bp = bread(ip->dev, addr);
+    a = (uint *)bp->data;
+    if ((addr = a[i1]) == 0) {
+      addr = balloc(ip->dev);
+      if (addr == 0) {
+        brelse(bp);
+        return 0;
+      }
+      a[i1] = addr;
+      log_write(bp); // record the change in the log (crash safety)
+    }
+    brelse(bp);
+    // Level 2: the data block.
+    bp = bread(ip->dev, addr);
+    a = (uint *)bp->data;
+    if ((addr = a[i2]) == 0) {
+      addr = balloc(ip->dev);
+      if (addr) {
+        a[i2] = addr;
+        log_write(bp);
+      }
+    }
+    brelse(bp);
+    return addr;
+  }
+#endif
 
   panic("bmap: out of range");
 }
@@ -485,7 +528,33 @@ itrunc(struct inode *ip)
     bfree(ip->dev, ip->addrs[NDIRECT]);
     ip->addrs[NDIRECT] = 0;
   }
+#ifdef BIGFILE
+  // [TOPIC 4: BIGFILE] Free every data block and indirect block under
+  // the doubly-indirect block; otherwise deleting a big file leaks blocks.
+  if (ip->addrs[NDIRECT + 1]) {
+    struct buf *bp2;
+    uint *a2;
+    int k;
 
+    bp = bread(ip->dev, ip->addrs[NDIRECT + 1]);
+    a = (uint *)bp->data;
+    for (j = 0; j < NINDIRECT; j++) {
+      if (a[j]) {
+        bp2 = bread(ip->dev, a[j]);
+        a2 = (uint *)bp2->data;
+        for (k = 0; k < NINDIRECT; k++) {
+          if (a2[k])
+            bfree(ip->dev, a2[k]);
+        }
+        brelse(bp2);
+        bfree(ip->dev, a[j]);
+      }
+    }
+    brelse(bp);
+    bfree(ip->dev, ip->addrs[NDIRECT + 1]);
+    ip->addrs[NDIRECT + 1] = 0;
+  }
+#endif
   ip->size = 0;
   iupdate(ip);
 }

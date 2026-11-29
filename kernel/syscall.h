@@ -21,3 +21,5 @@
 #define SYS_mkdir  20
 #define SYS_close  21
 #define SYS_sync   22
+// [TOPIC 1: waitx] New system call number.
+#define SYS_waitx  23

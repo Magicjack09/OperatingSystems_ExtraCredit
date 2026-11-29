@@ -103,6 +103,8 @@ extern uint64 sys_link(void);
 extern uint64 sys_mkdir(void);
 extern uint64 sys_close(void);
 extern uint64 sys_sync(void);
+// [TOPIC 1: waitx] Defined in sysproc.c.
+extern uint64 sys_waitx(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -131,6 +133,8 @@ static uint64 (*syscalls[])(void) = {
   [SYS_close]   = sys_close,
   [SYS_sync]    = sys_sync,
   // clang-format on
+   // [TOPIC 1: waitx] syscall() calls syscalls[a7]; a7 = 23 runs sys_waitx.
+  [SYS_waitx]   = sys_waitx,
 };
 
 void

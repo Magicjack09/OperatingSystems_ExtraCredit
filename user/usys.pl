@@ -43,3 +43,5 @@ entry("sbrk");
 entry("pause");
 entry("uptime");
 entry("sync");
+# [TOPIC 1: waitx] Generates the waitx stub in usys.S:
+entry("waitx");

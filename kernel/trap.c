@@ -68,6 +68,12 @@ usertrap(void)
     syscall();
   } else if ((which_dev = devintr()) != 0) {
     // ok
+     } else if (r_scause() == 15 && iscow(p->pagetable, r_stval())) {
+    // [TOPIC 3: COW] Store page fault (scause 15) on a copy-on-write page.
+    // Must come BEFORE vmfault(): vmfault only handles unmapped lazy pages,
+    // and a COW page is mapped, so it would be killed as "unexpected scause".
+    if (cowfault(p->pagetable, r_stval()) != 0)
+      setkilled(p); // out of memory
   } else if ((r_scause() == 15 || r_scause() == 13) &&
              vmfault(p->pagetable, p->sz, r_stval(),
                      (r_scause() == 13) ? 1 : 0) != 0) {
@@ -82,8 +88,13 @@ usertrap(void)
     kexit(-1);
 
   // give up the CPU if this is a timer interrupt.
+  #ifndef SCHED_FCFS
+  // give up the CPU if this is a timer interrupt.
+  // [TOPIC 2: FCFS] Skipped under FCFS: it is non-preemptive, so a
+  // process keeps the CPU until it exits or blocks
   if (which_dev == 2)
     yield();
+  #endif
 
   prepare_return();
 
@@ -154,9 +165,11 @@ kerneltrap()
   }
 
   // give up the CPU if this is a timer interrupt.
+  #ifndef SCHED_FCFS
+  // [TOPIC 2: FCFS] Also skipped when the timer fires while in the kernel.
   if (which_dev == 2 && myproc() != 0)
     yield();
-
+  #endif
   // the yield() may have caused some traps to occur,
   // so restore trap registers for use by kernelvec.S's sepc instruction.
   w_sepc(sepc);
@@ -169,6 +182,9 @@ clockintr()
   if (cpuid() == 0) {
     acquire(&tickslock);
     ticks++;
+    // [TOPIC 1: waitx] Charge this tick to every RUNNING process.
+    // Only CPU 0 does this, so each tick is counted exactly once.
+    update_time();
     wakeup(&ticks);
     release(&tickslock);
   }

@@ -88,6 +88,21 @@ endif
 ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]nopie'),)
 CFLAGS += -fno-pie -nopie
 endif
+# [TOPICS 2-4] OS modification switches 
+# SCHEDULER: RR (default xv6 round robin) or FCFS          [TOPIC 2]
+# COW=1    : copy-on-write fork                            [TOPIC 3]
+# BIGFILE=1: doubly-indirect inode blocks (large files)    [TOPIC 4]
+SCHEDULER ?= RR
+COW ?= 0
+BIGFILE ?= 0
+XFLAGS = -DSCHED_$(SCHEDULER)
+ifeq ($(COW),1)
+XFLAGS += -DCOW
+endif
+ifeq ($(BIGFILE),1)
+XFLAGS += -DBIGFILE
+endif
+CFLAGS += $(XFLAGS)
 
 LDFLAGS = -z max-page-size=4096
 
@@ -122,7 +137,7 @@ $U/_forktest: $U/forktest.o $(ULIB)
 	$(OBJDUMP) -S $U/_forktest > $U/forktest.asm
 
 mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
-	gcc -Wno-unknown-attributes -I. -o mkfs/mkfs mkfs/mkfs.c
+	gcc $(XFLAGS) -Wno-unknown-attributes -I. -o mkfs/mkfs mkfs/mkfs.c
 
 # Prevent deletion of intermediate files, e.g. cat.o, after first build, so
 # that disk image changes after first build are persistent until clean.  More
@@ -150,6 +165,10 @@ UPROGS=\
 	$U/_logstress\
 	$U/_forphan\
 	$U/_dorphan\
+	$U/_pstest\
+	$U/_cowdemo\
+	$U/_schedtest\
+	$U/_bigfiletest\
 	$U/_sync\
 
 fs.img: mkfs/mkfs README $(UPROGS)
